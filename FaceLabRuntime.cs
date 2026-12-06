@@ -21,6 +21,7 @@ namespace ParaFaceLab
 
         private static FaceLabSnapshot _compareSavedCurrent = null;
         private static AssetCharacter _compareChar = null;
+        private static bool _compareInitUnlockLimits = false;
 
         private static readonly HashSet<int> AppliedVisualIds = new HashSet<int>();
         private static float _nextMeshRebuildAt = 0f;
@@ -47,6 +48,217 @@ namespace ParaFaceLab
         // key = CharacterVisual.GetInstanceID() -> (boneName -> BoneStateRec)
         private static readonly Dictionary<int, Dictionary<string, BoneStateRec>> VisualBoneStates
             = new Dictionary<int, Dictionary<string, BoneStateRec>>();
+
+        private sealed class ProxyBoneRec
+        {
+            public Transform RealBone;
+            public Transform ProxyTr;
+            public bool Active;
+        }
+
+        private sealed class SmrBindState
+        {
+            public Mesh LastMesh;
+            public int BoundProxyHash;
+        }
+
+        // key = CharacterVisual.GetInstanceID() -> (boneName -> ProxyBoneRec)
+        private static readonly Dictionary<int, Dictionary<string, ProxyBoneRec>> VisualProxies
+            = new Dictionary<int, Dictionary<string, ProxyBoneRec>>();
+
+        private static readonly Dictionary<int, CharacterVisual> VisualRefById
+            = new Dictionary<int, CharacterVisual>();
+
+        private static readonly Dictionary<int, SmrBindState> SmrBindStates
+            = new Dictionary<int, SmrBindState>();
+
+        private static FieldInfo _fiMainSmr;
+        private static FieldInfo _fiStandaloneSmrs;
+        private static bool _smrFieldsChecked = false;
+
+        private static void EnsureSmrFields()
+        {
+            if (_smrFieldsChecked) return;
+            _smrFieldsChecked = true;
+            try
+            {
+                _fiMainSmr = typeof(CharacterVisual).GetField("_skinnedMeshRenderer",
+                    BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance);
+                _fiStandaloneSmrs = typeof(CharacterVisual).GetField("_standaloneSkinnedMeshRenderers",
+                    BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance);
+            }
+            catch { }
+        }
+
+        public static bool BoneHasRealChildren(AssetCharacter ch, string boneName)
+        {
+            if (ch == null || string.IsNullOrEmpty(boneName)) return false;
+            try
+            {
+                CharacterVisual vis = FindVisualFor(ch);
+                if (vis == null || vis.BoneTransformByName == null) return false;
+                BoneTransform bt;
+                if (!vis.BoneTransformByName.TryGetValue(boneName, out bt) || bt == null || bt.Transform == null)
+                    return false;
+                Transform t = bt.Transform;
+                for (int i = 0; i < t.childCount; i++)
+                {
+                    Transform c = t.GetChild(i);
+                    if (c != null && !c.name.StartsWith("__PFL_Proxy_", StringComparison.Ordinal))
+                        return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        internal static void InvalidateSmrBindCache(CharacterVisual visual)
+        {
+            if (visual == null) return;
+            try
+            {
+                EnsureSmrFields();
+                SkinnedMeshRenderer mainSmr = _fiMainSmr != null ? (_fiMainSmr.GetValue(visual) as SkinnedMeshRenderer) : null;
+                if (mainSmr != null) SmrBindStates.Remove(mainSmr.GetInstanceID());
+                List<SkinnedMeshRenderer> list = _fiStandaloneSmrs != null ? (_fiStandaloneSmrs.GetValue(visual) as List<SkinnedMeshRenderer>) : null;
+                if (list != null)
+                {
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        if (list[i] != null) SmrBindStates.Remove(list[i].GetInstanceID());
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static ProxyBoneRec GetOrCreateProxy(int visId, string boneName, Transform realBone)
+        {
+            Dictionary<string, ProxyBoneRec> map;
+            if (!VisualProxies.TryGetValue(visId, out map) || map == null)
+            {
+                map = new Dictionary<string, ProxyBoneRec>();
+                VisualProxies[visId] = map;
+            }
+
+            ProxyBoneRec p;
+            if (!map.TryGetValue(boneName, out p) || p == null || p.RealBone != realBone || p.ProxyTr == null)
+            {
+                GameObject go = new GameObject("__PFL_Proxy_" + boneName);
+                go.hideFlags = HideFlags.HideAndDontSave;
+                Transform pt = go.transform;
+                pt.SetParent(realBone, false);
+                pt.localPosition = Vector3.zero;
+                pt.localRotation = Quaternion.identity;
+                pt.localScale = Vector3.one;
+                p = new ProxyBoneRec { RealBone = realBone, ProxyTr = pt, Active = false };
+                map[boneName] = p;
+            }
+            return p;
+        }
+
+        private static void SyncOneSmrProxies(SkinnedMeshRenderer smr, Dictionary<string, ProxyBoneRec> proxies, int activeHash)
+        {
+            if (smr == null) return;
+            int smrId = smr.GetInstanceID();
+            Mesh curMesh = smr.sharedMesh;
+            SmrBindState st;
+            if (SmrBindStates.TryGetValue(smrId, out st) && st != null && st.LastMesh == curMesh && st.BoundProxyHash == activeHash)
+                return;
+
+            Transform[] bones = smr.bones;
+            if (bones != null && bones.Length > 0)
+            {
+                bool changed = false;
+                for (int i = 0; i < bones.Length; i++)
+                {
+                    Transform cur = bones[i];
+                    if (cur == null) continue;
+                    foreach (var kv in proxies)
+                    {
+                        ProxyBoneRec p = kv.Value;
+                        if (p == null || p.RealBone == null || p.ProxyTr == null) continue;
+                        if (p.Active)
+                        {
+                            if (cur == p.RealBone)
+                            {
+                                bones[i] = p.ProxyTr;
+                                changed = true;
+                                break;
+                            }
+                        }
+                        else
+                        {
+                            if (cur == p.ProxyTr)
+                            {
+                                bones[i] = p.RealBone;
+                                changed = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (changed) smr.bones = bones;
+            }
+
+            if (st == null)
+            {
+                st = new SmrBindState();
+                SmrBindStates[smrId] = st;
+            }
+            st.LastMesh = curMesh;
+            st.BoundProxyHash = activeHash;
+        }
+
+        private static void SyncProxiesForVisual(CharacterVisual visual, Dictionary<string, ProxyBoneRec> proxies)
+        {
+            if (visual == null || proxies == null || proxies.Count == 0) return;
+            try
+            {
+                EnsureSmrFields();
+                int activeHash = 17;
+                foreach (var kv in proxies)
+                {
+                    ProxyBoneRec p = kv.Value;
+                    if (p != null && p.Active && p.ProxyTr != null && p.RealBone != null)
+                        activeHash = unchecked(activeHash * 31 + p.ProxyTr.GetInstanceID());
+                }
+
+                SkinnedMeshRenderer mainSmr = _fiMainSmr != null ? (_fiMainSmr.GetValue(visual) as SkinnedMeshRenderer) : null;
+                if (mainSmr != null) SyncOneSmrProxies(mainSmr, proxies, activeHash);
+
+                List<SkinnedMeshRenderer> list = _fiStandaloneSmrs != null ? (_fiStandaloneSmrs.GetValue(visual) as List<SkinnedMeshRenderer>) : null;
+                if (list != null)
+                {
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        if (list[i] != null) SyncOneSmrProxies(list[i], proxies, activeHash);
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static void DeactivateAllProxies(int visId)
+        {
+            Dictionary<string, ProxyBoneRec> proxies;
+            if (!VisualProxies.TryGetValue(visId, out proxies) || proxies == null || proxies.Count == 0) return;
+            foreach (var kv in proxies)
+            {
+                ProxyBoneRec p = kv.Value;
+                if (p == null) continue;
+                p.Active = false;
+                if (p.ProxyTr != null)
+                {
+                    p.ProxyTr.localPosition = Vector3.zero;
+                    p.ProxyTr.localRotation = Quaternion.identity;
+                    p.ProxyTr.localScale = Vector3.one;
+                }
+            }
+            CharacterVisual vis;
+            if (VisualRefById.TryGetValue(visId, out vis) && vis != null)
+                SyncProxiesForVisual(vis, proxies);
+        }
 
         // key = CharacterVisual.GetInstanceID() -> last applied CharacterGUID
         // 防止复用同一个 CharacterVisual 实例（如 CharacterThumbnailManager._visual）切换角色时串用基准态
@@ -87,6 +299,8 @@ namespace ParaFaceLab
         {
             if (SuppressRangeLimitBypass) return false;
             if (!FaceLabPlugin.OfficialModEnabled) return false;
+            if (CompareOriginalHeld && ch != null && ch.GUID == CompareTargetGuid)
+                return _compareInitUnlockLimits;
             if (FaceLabPlugin.GlobalUnlockLimits) return true;
             if (ch == null) return false;
             FaceProfile p = FaceLabStorage.TryGetProfile(ch.GUID);
@@ -101,29 +315,37 @@ namespace ParaFaceLab
             _compareChar = ch;
 
             FaceLabSnapshot initSnap = FaceLabHistory.GetInitialSnapshot(ch.GUID);
+            _compareInitUnlockLimits = (initSnap != null) && initSnap.UnlockLimits;
             if (initSnap != null && initSnap.Vanilla != null && initSnap.Vanilla.Count > 0)
             {
                 _compareSavedCurrent = FaceLabHistory.Capture(ch, allSliders, "compare_tmp");
                 ApplyVanillaBatch(ch, initSnap.Vanilla);
+                MarkVisualDirty(ch);
             }
             else
             {
                 _compareSavedCurrent = null;
+                MarkVisualDirty(ch);
             }
         }
 
         public static void EndCompareOriginal()
         {
             if (!CompareOriginalHeld) return;
+            AssetCharacter ch = _compareChar;
+            FaceLabSnapshot saved = _compareSavedCurrent;
             CompareOriginalHeld = false;
             CompareTargetGuid = 0;
-
-            if (_compareChar != null && _compareSavedCurrent != null && _compareSavedCurrent.Vanilla != null)
-            {
-                ApplyVanillaBatch(_compareChar, _compareSavedCurrent.Vanilla);
-            }
+            _compareInitUnlockLimits = false;
             _compareSavedCurrent = null;
             _compareChar = null;
+
+            if (ch != null)
+            {
+                if (saved != null && saved.Vanilla != null)
+                    ApplyVanillaBatch(ch, saved.Vanilla);
+                MarkVisualDirty(ch);
+            }
         }
 
         public static void TickPendingMeshRebuild(bool forceNow)
@@ -672,6 +894,34 @@ namespace ParaFaceLab
         // 在游戏 UpdateCharacterBoneDeformations.LateUpdate 之前调用：
         // 若某根骨骼未被 Animator 刷新（仍等于上一帧我们写入的 Final*），先无痕归位到 Base*，
         // 彻底避免游戏自身的 Additive 骨骼变形在我们偏移上逐帧叠加或关闭精修后残留拉伸！
+        internal static void GetPureBonePosRot(int visId, string boneName, Transform t, out Vector3 purePos, out Quaternion pureRot)
+        {
+            purePos = t.localPosition;
+            pureRot = t.localRotation;
+            Dictionary<string, BoneStateRec> recs;
+            BoneStateRec rec;
+            if (VisualBoneStates.TryGetValue(visId, out recs) && recs != null && recs.TryGetValue(boneName, out rec) && rec != null)
+            {
+                if (rec.PosActive && (t.localPosition - rec.FinalPos).sqrMagnitude < 1e-6f)
+                    purePos = rec.BasePos;
+                if (rec.RotActive && Quaternion.Angle(t.localRotation, rec.FinalRot) < 0.05f)
+                    pureRot = rec.BaseRot;
+            }
+        }
+
+        internal static Vector3 GetPureBoneScale(int visId, string boneName, Transform t)
+        {
+            if (t == null) return Vector3.one;
+            Dictionary<string, BoneStateRec> recs;
+            BoneStateRec rec;
+            if (VisualBoneStates.TryGetValue(visId, out recs) && recs != null && recs.TryGetValue(boneName, out rec) && rec != null)
+            {
+                if (rec.ScaleActive && (t.localScale - rec.FinalScale).sqrMagnitude < 1e-5f)
+                    return rec.BaseScale;
+            }
+            return t.localScale;
+        }
+
         public static void BeginFrameRestoreAllVisuals()
         {
             if (VisualBoneStates.Count == 0) return;
@@ -718,6 +968,8 @@ namespace ParaFaceLab
         // 恢复某视觉实例所有曾被我们修改过的骨骼（当精修关闭/归零/对比原版/缩略图拍完/退出时立刻无痕复原）
         internal static void RestoreAllTrackedBones(int visId)
         {
+            DeactivateAllProxies(visId);
+
             Dictionary<string, BoneStateRec> recs;
             if (!VisualBoneStates.TryGetValue(visId, out recs) || recs == null || recs.Count == 0) return;
 
@@ -759,8 +1011,12 @@ namespace ParaFaceLab
             List<int> keys = new List<int>(VisualBoneStates.Keys);
             for (int i = 0; i < keys.Count; i++)
                 RestoreAllTrackedBones(keys[i]);
+            List<int> pkeys = new List<int>(VisualProxies.Keys);
+            for (int i = 0; i < pkeys.Count; i++)
+                DeactivateAllProxies(pkeys[i]);
             VisualBoneStates.Clear();
             VisualLastGuid.Clear();
+            SmrBindStates.Clear();
         }
 
         public static void ApplyAllLoadedVisuals()
@@ -900,6 +1156,8 @@ namespace ParaFaceLab
                     {
                         VisualBoneStates.Remove(dead[i]);
                         VisualLastGuid.Remove(dead[i]);
+                        VisualProxies.Remove(dead[i]);
+                        VisualRefById.Remove(dead[i]);
                     }
                 }
             }
@@ -908,6 +1166,7 @@ namespace ParaFaceLab
         internal static void ApplyOrRestoreVisual(ulong guid, CharacterVisual visual, int visId)
         {
             if (visual == null) return;
+            VisualRefById[visId] = visual;
 
             // 若同一 CharacterVisual 被复用到不同角色（例如缩略图相机的共享 _visual），先彻底复原并清空旧角色记录
             ulong prevGuid;
@@ -971,6 +1230,16 @@ namespace ParaFaceLab
                 chestRefFrame = fm.Transform;
             if (map.TryGetValue("Spine", out fm) && fm != null && fm.Transform != null)
                 spineRefFrame = fm.Transform;
+
+            // 先将本视觉实例所有旧替身骨骼默认标记为非活跃（下面命中独立缩放的骨骼会重新激活）
+            Dictionary<string, ProxyBoneRec> proxies;
+            if (VisualProxies.TryGetValue(visId, out proxies) && proxies != null)
+            {
+                foreach (var pkv in proxies)
+                {
+                    if (pkv.Value != null) pkv.Value.Active = false;
+                }
+            }
 
             // 第二步：防累乘安全叠加（先还原回本帧真实基准，再只应用 1 次偏移！）
             foreach (var kv in profile.bones)
@@ -1066,24 +1335,43 @@ namespace ParaFaceLab
                     rec.RotActive = false;
                 }
 
-                // ---- 3) 缩放（彻底根治肉墙膨胀 & 断臂维纳斯！） ----
+                // ---- 3) 缩放（支持常规级联缩放 & 替身骨骼独立缩放不连带子骨骼！） ----
                 bool wantScale = Mathf.Abs(off.uniformScale) > 0.0001f || (off.scale != null && !off.scale.IsZero());
                 if (wantScale)
                 {
-                    Vector3 baseScale = (rec.ScaleActive && (t.localScale - rec.FinalScale).sqrMagnitude < 1e-6f)
-                        ? rec.BaseScale
-                        : t.localScale;
-
                     float u = 1f + off.uniformScale;
                     float sx = Mathf.Clamp(u * (1f + (off.scale != null ? off.scale.x : 0f)), 0.20f, 3.0f);
                     float sy = Mathf.Clamp(u * (1f + (off.scale != null ? off.scale.y : 0f)), 0.20f, 3.0f);
                     float sz = Mathf.Clamp(u * (1f + (off.scale != null ? off.scale.z : 0f)), 0.20f, 3.0f);
 
-                    Vector3 finalScale = Vector3.Scale(baseScale, new Vector3(sx, sy, sz));
-                    t.localScale = finalScale;
-                    rec.ScaleActive = true;
-                    rec.BaseScale = baseScale;
-                    rec.FinalScale = finalScale;
+                    if (off.isolateScale && !string.Equals(kv.Key, "HumanRig", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // 独立缩放模式：还原真实父骨骼缩放（绝不传染给头/肩/四肢），将缩放单独施加在替身子骨骼上！
+                        if (rec.ScaleActive)
+                        {
+                            if ((t.localScale - rec.FinalScale).sqrMagnitude < 1e-6f)
+                                t.localScale = rec.BaseScale;
+                            rec.ScaleActive = false;
+                        }
+
+                        ProxyBoneRec p = GetOrCreateProxy(visId, kv.Key, t);
+                        p.ProxyTr.localPosition = Vector3.zero;
+                        p.ProxyTr.localRotation = Quaternion.identity;
+                        p.ProxyTr.localScale = new Vector3(sx, sy, sz);
+                        p.Active = true;
+                    }
+                    else
+                    {
+                        Vector3 baseScale = (rec.ScaleActive && (t.localScale - rec.FinalScale).sqrMagnitude < 1e-6f)
+                            ? rec.BaseScale
+                            : t.localScale;
+
+                        Vector3 finalScale = Vector3.Scale(baseScale, new Vector3(sx, sy, sz));
+                        t.localScale = finalScale;
+                        rec.ScaleActive = true;
+                        rec.BaseScale = baseScale;
+                        rec.FinalScale = finalScale;
+                    }
                 }
                 else if (rec.ScaleActive)
                 {
@@ -1091,6 +1379,18 @@ namespace ParaFaceLab
                         t.localScale = rec.BaseScale;
                     rec.ScaleActive = false;
                 }
+            }
+
+            // 同步替身骨骼绑定到当前角色的所有 SkinnedMeshRenderer（仅在增删/切换/换装时触发，稳态零分配）
+            if (VisualProxies.TryGetValue(visId, out proxies) && proxies != null && proxies.Count > 0)
+            {
+                foreach (var pkv in proxies)
+                {
+                    ProxyBoneRec p = pkv.Value;
+                    if (p != null && !p.Active && p.ProxyTr != null)
+                        p.ProxyTr.localScale = Vector3.one;
+                }
+                SyncProxiesForVisual(visual, proxies);
             }
         }
 
@@ -1115,6 +1415,16 @@ namespace ParaFaceLab
         }
     }
 
+    [HarmonyPatch(typeof(CharacterVisual), "SetMesh")]
+    internal static class FaceLabSetMeshPatch
+    {
+        private static void Postfix(CharacterVisual __instance)
+        {
+            try { FaceLabRuntime.InvalidateSmrBindCache(__instance); }
+            catch { }
+        }
+    }
+
     [HarmonyPatch(typeof(UpdateCharacterBoneDeformations), "LateUpdate")]
     internal static class FaceLabBoneLateUpdatePatch
     {
@@ -1126,7 +1436,11 @@ namespace ParaFaceLab
 
         private static void Postfix()
         {
-            try { FaceLabRuntime.ApplyAllLoadedVisuals(); }
+            try
+            {
+                FaceLabPhotoPose.ApplyFrozenPosesIfActive();
+                FaceLabRuntime.ApplyAllLoadedVisuals();
+            }
             catch { }
         }
     }

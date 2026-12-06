@@ -401,7 +401,7 @@ namespace ParaFaceLab
             float dot = Mathf.Round(10f * sc);
             GUI.DrawTexture(new Rect(14f, (hdrH - dot) * 0.5f, dot, dot), _tThumb);
             float titleX = 14f + dot + 8f;
-            GUI.Label(new Rect(titleX, 0f, Mathf.Max(80f, xTheme - titleX - 6f), hdrH), "ParaFaceLab  v1.3.0", _sTitle);
+            GUI.Label(new Rect(titleX, 0f, Mathf.Max(80f, xTheme - titleX - 6f), hdrH), "ParaFaceLab  v1.4.0", _sTitle);
 
             // 皮肤切换
             string themeShort = T("th_" + _themeIdx + "_short");
@@ -735,6 +735,28 @@ namespace ParaFaceLab
                 changed |= DrawComfortSlider("B_" + activeBone + "_rz", T("ax_roll"), ref rz, -rMax, rMax, 0f, "°", false, sc);
                 changed |= DrawComfortSlider("B_" + activeBone + "_rx", T("ax_pitch"), ref rx, -rMax, rMax, 0f, "°", false, sc);
                 changed |= DrawComfortSlider("B_" + activeBone + "_ry", T("ax_yaw"), ref ry, -rMax, rMax, 0f, "°", false, sc);
+
+                if (!string.Equals(activeBone, "HumanRig", StringComparison.OrdinalIgnoreCase)
+                    && FaceLabRuntime.BoneHasRealChildren(_targetChar, activeBone))
+                {
+                    bool iso = cur != null && cur.isolateScale;
+                    GUILayout.Space(2f);
+                    if (GUILayout.Button(iso ? T("iso_scale_on") : T("iso_scale_off"), iso ? _sBtnSoft : _sBtn, GUILayout.Height(24f * sc)))
+                    {
+                        FaceLabSnapshot before = FaceLabHistory.Capture(_targetChar, _vanillaSliders);
+                        bool nextIso = !iso;
+                        prof.GetOrCreateBone(activeBone).isolateScale = nextIso;
+                        if (def.IsPaired && _symmetry)
+                        {
+                            string other = activeBone == def.LeftBone ? def.RightBone : def.LeftBone;
+                            prof.GetOrCreateBone(other).isolateScale = nextIso;
+                        }
+                        FaceLabHistory.PushUndo(_targetChar.GUID, before, displayLabel + " " + (nextIso ? T("iso_scale_on") : T("iso_scale_off")));
+                        FaceLabStorage.MarkDirty(_targetChar.GUID);
+                    }
+                    GUILayout.Space(3f);
+                }
+
                 changed |= DrawComfortSlider("B_" + activeBone + "_su", T("ax_scale_u"), ref su, -sMax, sMax, 0f, "x", true, sc);
                 changed |= DrawComfortSlider("B_" + activeBone + "_sx", T("ax_scale_x"), ref sx, -sMax, sMax, 0f, "x", true, sc);
                 changed |= DrawComfortSlider("B_" + activeBone + "_sy", T("ax_scale_y"), ref sy, -sMax, sMax, 0f, "x", true, sc);

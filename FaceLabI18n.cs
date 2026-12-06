@@ -118,6 +118,8 @@ namespace ParaFaceLab
             { "ax_scale_x", new[] { "宽 / 窄 (X)", "寬 / 窄 (X)", "Width (X)", "幅 (X)", "너비 (X)" } },
             { "ax_scale_y", new[] { "高 / 扁 (Y)", "高 / 扁 (Y)", "Height (Y)", "高さ (Y)", "높이 (Y)" } },
             { "ax_scale_z", new[] { "厚 / 薄 (Z)", "厚 / 薄 (Z)", "Depth (Z)", "厚み (Z)", "두께 (Z)" } },
+            { "iso_scale_on", new[] { "独立缩放：开（仅改此部位，不连带头/四肢）", "獨立縮放：開（僅改此部位，不連帶頭/四肢）", "Isolate Scale: ON (This Bone Only)", "単独スケール：オン（子ボーンに影響しない）", "단독 크기 조정: 켜짐 (이 부위만 변경)" } },
+            { "iso_scale_off", new[] { "独立缩放：关（默认连带子骨骼一起缩放）", "獨立縮放：關（預設連帶子骨骼一起縮放）", "Isolate Scale: OFF (Affects Child Bones)", "単独スケール：オフ（子ボーンも連動）", "단독 크기 조정: 꺼짐 (하위 본도 함께 변경)" } },
 
             // 骨骼分类
             { "bcat_0", new[] { "眼", "眼", "Eyes", "目", "눈" } },
@@ -183,6 +185,8 @@ namespace ParaFaceLab
             { "refresh_thumb", new[] { "刷新人物头像", "重新整理人物頭像", "Refresh Portrait", "サムネイル更新", "초상화 새로고침" } },
             { "toast_thumb_ok", new[] { "已刷新头像缩略图（请稍等 1 秒生效）", "已重新整理頭像縮圖（請稍等 1 秒生效）", "Refreshing portrait thumbnail...", "サムネイルを更新中...", "초상화 썸네일을 새로고침하는 중..." } },
             { "toast_thumb_fail", new[] { "当前界面暂不支持刷新头像", "目前介面暫不支援重新整理頭像", "Portrait refresh unavailable right now", "現在サムネイルを更新できません", "지금은 초상화를 새로고침할 수 없습니다" } },
+            { "photo_freeze_on", new[] { "冻结实时姿势：开", "凍結即時姿勢：開", "Freeze Live Pose: ON", "現在ポーズ固定：オン", "실시간 포즈 고정: 켜짐" } },
+            { "photo_freeze_off", new[] { "冻结实时姿势：关", "凍結即時姿勢：關", "Freeze Live Pose: OFF", "現在ポーズ固定：オフ", "실시간 포즈 고정: 꺼짐" } },
             { "open_dir", new[] { "打开数据文件夹", "開啟資料夾", "Open Data Folder", "データフォルダ", "데이터 폴더 열기" } },
             { "safety_note", new[] { "安全说明：骨骼数据独立保存在插件目录，绝不污染游戏原生存档。", "安全說明：骨骼資料獨立保存在插件目錄，絕不污染遊戲原生存檔。", "Safe storage: bone data is saved separately and never corrupts game saves.", "安心設計：データは専用フォルダに保存され、セーブデータを壊しません。", "안전 저장: 데이터는 별도 폴더에 저장되어 게임 세이브를 손상시키지 않습니다." } },
             { "shift_tip", new[] { "提示：按住 Shift 拖滑块可 3 倍慢速精调，双击轨道单条归零。", "提示：按住 Shift 拖滑塊可 3 倍慢速精調，雙擊軌道單條歸零。", "Tip: Hold Shift while dragging for 3x fine control. Double-click track to reset.", "ヒント：Shift+ドラッグで精密調整、ダブルクリックで個別リセット。", "팁: Shift+드래그로 3배 정밀 조정, 트랙 더블클릭으로 초기화." } },

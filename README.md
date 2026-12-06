@@ -12,8 +12,9 @@ A lightweight, in-game face & body sculpting panel for **Paralives** (tested on 
 
 - **Fine Facial & Body Bone Sculpting（面部与身材骨骼三轴精修）**
   - Position / Rotation / Scale across curated eyes, eyelids, 3-segment eyebrows, nose, lips, teeth, tongue, cheeks, jaw, ears, hair anchor, chest, shoulders, waist, hips, arms, thighs, calves, feet, toes, plus an All-Rig bone explorer.
-  - Symmetry toggle (mirrored or asymmetric editing).
+  - Symmetry toggle (mirrored or asymmetric editing) + optional **Isolate Scale** toggle on parent bones (`Hips`, `Spine`, `Chest`, `UpperArm`, `UpperLeg`, etc.) to scale a single bone without affecting child bones.
   - Pre-frame baseline restoration + separate head/torso reference frames: preserves all vanilla facial animations and prevents drift across **Paramaker, Live Mode, Photo Mode, and Character Thumbnails**.
+  - **Photo Mode Freeze Live Pose**: native toggle button in the official Photo Mode panel to freeze all Live Mode character poses & height alignment (including custom animation mods) so you can shoot them with Photo Mode lenses, depth of field, filters, and lighting.
   - Dedicated **Refresh Portrait** button (plus auto-refresh on panel close in Live Mode) to update character thumbnails with your sculpted bones.
 - **Vanilla+ Over-Limit Sliders（原版拉杆突破上下限）**
   - Smoothly extrapolates past `0.0 ~ 1.0` (supports `-0.5 ~ 1.5` and `-1.0 ~ 2.0`).
@@ -38,7 +39,7 @@ A lightweight, in-game face & body sculpting panel for **Paralives** (tested on 
 
 ## Installation / 安装方法
 
-1. Download `ParaFaceLab_v1.3.0.zip` from [Releases](https://github.com/Bulletttt/ParaFaceLab/releases) and extract it.
+1. Download `ParaFaceLab_v1.4.0.zip` from [Releases](https://github.com/Bulletttt/ParaFaceLab/releases) and extract it.
 2. Copy `BepInEx/plugins/ParaFaceLab.dll` into `<Paralives Game Folder>/BepInEx/plugins/`.
 3. *(Optional)* Copy `Optional_OfficialModMenu/ParaFaceLab_9174628391048271645.mod` into `%USERPROFILE%\AppData\LocalLow\Paralives\Paralives\` to show ParaFaceLab as an On/Off toggle card in the official in-game Mods menu.
 4. Launch Paralives, enter Paramaker or Live Mode, and press **F9** to toggle the panel.

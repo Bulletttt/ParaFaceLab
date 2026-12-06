@@ -30,6 +30,7 @@ namespace ParaFaceLab
         public Vec3Data rot = new Vec3Data();
         public Vec3Data scale = new Vec3Data();
         public float uniformScale = 0f;
+        public bool isolateScale = false;
 
         public bool IsZero()
         {
@@ -45,6 +46,7 @@ namespace ParaFaceLab
             rot = new Vec3Data();
             scale = new Vec3Data();
             uniformScale = 0f;
+            isolateScale = false;
         }
 
         public BoneOffset Clone()
@@ -54,7 +56,8 @@ namespace ParaFaceLab
                 pos = pos != null ? pos.Clone() : new Vec3Data(),
                 rot = rot != null ? rot.Clone() : new Vec3Data(),
                 scale = scale != null ? scale.Clone() : new Vec3Data(),
-                uniformScale = uniformScale
+                uniformScale = uniformScale,
+                isolateScale = isolateScale
             };
         }
     }
@@ -99,7 +102,7 @@ namespace ParaFaceLab
             List<string> remove = null;
             foreach (var kv in bones)
             {
-                if (kv.Value == null || kv.Value.IsZero())
+                if (kv.Value == null || (kv.Value.IsZero() && !kv.Value.isolateScale))
                 {
                     if (remove == null) remove = new List<string>();
                     remove.Add(kv.Key);
