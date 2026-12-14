@@ -1,7 +1,7 @@
 // FaceLabPhotoPose.cs —— 相机模式原生菜单「冻结实时姿势」开关
 // 在 UpdateCharacterBoneDeformations.Update() 重置肩/臂缓存骨骼之前（帧前零 GC 滚动缓冲）捕获生活模式完整骨架姿势，
 // 彻底根治进相机模式瞬间肩/臂被游戏默认姿态洗掉导致举手/鸡翅手的问题！
-// 在官方相机模式右侧菜单中原生嵌入开关按钮，开启后 100% 还原实时姿势（含 ParaLove 等自定义动作），
+// 在官方相机模式右侧菜单中原生嵌入开关按钮，开启后 100% 还原实时姿势（含外部自定义动作模组），
 // 且与 ParaFaceLab 骨骼精修、Ctrl+H 隐藏界面、拍照快门完全兼容！
 using System;
 using System.Collections.Generic;
@@ -52,7 +52,7 @@ namespace ParaFaceLab
         private static readonly Dictionary<int, Vector3> SavedRigOrigScale = new Dictionary<int, Vector3>();
 
         private static bool _inPhotoMode = false;
-        private static bool _freezeActive = false;
+        private static int _freezeMode = 0; // 0 = 关, 1 = 仅身体（放行面部骨骼，保留真实捏脸并兼容表情分离）, 2 = 全身含脸
 
         private static UIPhotoMode _boundUi = null;
         private static ParaButton _freezeBtn = null;
@@ -64,7 +64,8 @@ namespace ParaFaceLab
         private static FieldInfo _fiRigRoot;
         private static bool _fiRigChecked = false;
 
-        public static bool FreezeActive { get { return _freezeActive; } }
+        public static bool FreezeActive { get { return _freezeMode != 0; } }
+        public static int FreezeMode { get { return _freezeMode; } }
 
         private static Transform GetRigRootTransform(CharacterVisual vis)
         {
@@ -195,7 +196,7 @@ namespace ParaFaceLab
         public static void LockLivePosesForPhotoMode()
         {
             LivePoses.Clear();
-            _freezeActive = false;
+            _freezeMode = 0;
             _inPhotoMode = true;
 
             // 如果之前还没跑过滚动快照，先兜底拍一次
@@ -262,16 +263,28 @@ namespace ParaFaceLab
         public static void ClearOnExitPhotoMode()
         {
             RestorePhotoVisualScales();
-            _freezeActive = false;
+            _freezeMode = 0;
             _inPhotoMode = false;
             LivePoses.Clear();
             RefreshButtonVisual();
         }
 
-        private static void ApplyHierarchyRecursive(Transform cur, string prefix, CapturedPose pose)
+        private static bool IsFacialBoneForBodyOnly(string boneName)
+        {
+            if (string.IsNullOrEmpty(boneName)) return false;
+            return string.Equals(boneName, "FaceMaster", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(boneName, "Jaw", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(boneName, "JawDeformation", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(boneName, "Ear.L", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(boneName, "Ear.R", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(boneName, "Hair", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static void ApplyHierarchyRecursive(Transform cur, string prefix, CapturedPose pose, bool bodyOnly)
         {
             if (cur == null) return;
             if (cur.name.StartsWith("__PFL_Proxy_", StringComparison.Ordinal)) return;
+            if (bodyOnly && IsFacialBoneForBodyOnly(cur.name)) return;
 
             string path = string.IsNullOrEmpty(prefix) ? cur.name : (prefix + "/" + cur.name);
             Vector3 p;
@@ -283,12 +296,13 @@ namespace ParaFaceLab
 
             int cnt = cur.childCount;
             for (int i = 0; i < cnt; i++)
-                ApplyHierarchyRecursive(cur.GetChild(i), path, pose);
+                ApplyHierarchyRecursive(cur.GetChild(i), path, pose, bodyOnly);
         }
 
         public static void ApplyFrozenPosesIfActive()
         {
-            if (!_freezeActive || !FaceLabPlugin.OfficialModEnabled || LivePoses.Count == 0) return;
+            if (_freezeMode == 0 || !FaceLabPlugin.OfficialModEnabled || LivePoses.Count == 0) return;
+            bool bodyOnly = (_freezeMode == 1);
 
             CharacterManager cm = CharacterManager.Instance;
             if (cm == null || cm.PhotoModeDuplicatedCharacterVisuals == null || cm.PhotoModeDuplicatedCharacterVisuals.Count == 0)
@@ -317,10 +331,10 @@ namespace ParaFaceLab
                     if (!SavedRigOrigScale.ContainsKey(vid))
                         SavedRigOrigScale[vid] = rr.localScale;
                     rr.localScale = pose.RigRootLocalScale;
-                    ApplyHierarchyRecursive(rr, "", pose);
+                    ApplyHierarchyRecursive(rr, "", pose, bodyOnly);
                 }
 
-                // 同步对齐身高（如 ParaLove 的身高对齐会改动 HumanRig.localScale）
+                // 同步对齐身高（兼容会改动 HumanRig.localScale 的外部自定义动画模组）
                 if (pose.HasHumanRigScale && vis.BoneTransformByName != null)
                 {
                     BoneTransform hr;
@@ -367,7 +381,8 @@ namespace ParaFaceLab
                     if (srcRt != null && dstRt != null)
                     {
                         float h = srcRt.rect.height > 10f ? srcRt.rect.height : 44f;
-                        dstRt.anchoredPosition = new Vector2(srcRt.anchoredPosition.x, srcRt.anchoredPosition.y + h + 10f);
+                        // 挂在蓝色面板底边下方并留出约 16px 呼吸间距，既不遮挡「景深」展开的参数，也不贴面板底边，且随 Ctrl+H 与拍照自动隐藏
+                        dstRt.anchoredPosition = new Vector2(srcRt.anchoredPosition.x, srcRt.anchoredPosition.y - h - 56f);
                     }
                 }
 
@@ -453,8 +468,15 @@ namespace ParaFaceLab
         {
             if (LivePoses.Count == 0)
                 LockLivePosesForPhotoMode();
-            _freezeActive = (LivePoses.Count > 0) && !_freezeActive;
-            if (!_freezeActive)
+            if (LivePoses.Count == 0)
+            {
+                _freezeMode = 0;
+            }
+            else
+            {
+                _freezeMode = (_freezeMode + 1) % 3; // 0(关) -> 1(仅身体) -> 2(全身含脸) -> 0(关)
+            }
+            if (_freezeMode == 0)
                 RestorePhotoVisualScales();
             RefreshButtonVisual();
         }
@@ -463,15 +485,21 @@ namespace ParaFaceLab
         {
             if (_freezeLabel != null)
             {
-                _freezeLabel.text = _freezeActive
-                    ? FaceLabI18n.T("photo_freeze_on")
-                    : FaceLabI18n.T("photo_freeze_off");
+                if (_freezeMode == 1)
+                    _freezeLabel.text = FaceLabI18n.T("photo_freeze_body");
+                else if (_freezeMode == 2)
+                    _freezeLabel.text = FaceLabI18n.T("photo_freeze_on");
+                else
+                    _freezeLabel.text = FaceLabI18n.T("photo_freeze_off");
             }
             if (_freezeBg != null && _origColorSaved)
             {
-                _freezeBg.color = _freezeActive
-                    ? new Color(0.22f, 0.72f, 0.56f, 1f)
-                    : new Color(_origBtnColor.r * 0.62f, _origBtnColor.g * 0.66f, _origBtnColor.b * 0.74f, 0.92f);
+                if (_freezeMode == 1)
+                    _freezeBg.color = new Color(0.22f, 0.72f, 0.56f, 1f);
+                else if (_freezeMode == 2)
+                    _freezeBg.color = new Color(0.20f, 0.58f, 0.78f, 1f);
+                else
+                    _freezeBg.color = new Color(_origBtnColor.r * 0.62f, _origBtnColor.g * 0.66f, _origBtnColor.b * 0.74f, 0.92f);
             }
         }
     }

@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace ParaFaceLab
 {
-    [BepInPlugin("paralives.facelab", "ParaFaceLab", "1.4.0")]
+    [BepInPlugin("paralives.facelab", "ParaFaceLab", "1.4.1")]
     public partial class FaceLabPlugin : BaseUnityPlugin
     {
         public const ulong OFFICIAL_MOD_GUID = 9174628391048271645UL;
@@ -73,9 +73,22 @@ namespace ParaFaceLab
             try
             {
                 _harmony = new Harmony("paralives.facelab");
-                _harmony.PatchAll(typeof(FaceLabPlugin).Assembly);
+                Type[] types = typeof(FaceLabPlugin).Assembly.GetTypes();
+                for (int i = 0; i < types.Length; i++)
+                {
+                    Type t = types[i];
+                    if (t == null) continue;
+                    try
+                    {
+                        _harmony.CreateClassProcessor(t).Patch();
+                    }
+                    catch (Exception pe)
+                    {
+                        Logger.LogWarning("[ParaFaceLab] Patch skipped (" + t.Name + "): " + pe.Message);
+                    }
+                }
                 FaceLabInputGuard.InstallInputSystemPatches(_harmony);
-                Logger.LogInfo("[ParaFaceLab] v1.4.0 loaded. Press " + (_hotkeyCfg != null ? _hotkeyCfg.Value.ToString() : "F9") + " to toggle.");
+                Logger.LogInfo("[ParaFaceLab] v1.4.1 loaded. Press " + (_hotkeyCfg != null ? _hotkeyCfg.Value.ToString() : "F9") + " to toggle.");
             }
             catch (Exception e)
             {

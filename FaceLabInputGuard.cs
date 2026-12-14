@@ -282,6 +282,143 @@ namespace ParaFaceLab
         }
     }
 
+    // 在最源头直接拦截滚轮缩放：HybridPlayer.OnZoom + InputFloat.SetValue + InputFloat.Update
+    // （哪怕 Mono JIT 内联了 get_Value/get_SmoothValue，底层字段也被彻底清零，生活模式/捏人界面/相机模式 100% 不穿透！）
+    internal static class FaceLabInputFloatHelper
+    {
+        private static readonly FieldInfo FiVal = typeof(InputFloat).GetField("<Value>k__BackingField", BindingFlags.NonPublic | BindingFlags.Instance);
+        private static readonly FieldInfo FiSmooth = typeof(InputFloat).GetField("<SmoothValue>k__BackingField", BindingFlags.NonPublic | BindingFlags.Instance);
+
+        internal static void Zero(InputFloat f)
+        {
+            if (f == null) return;
+            try
+            {
+                if (FiVal != null) FiVal.SetValue(f, 0f);
+                if (FiSmooth != null) FiSmooth.SetValue(f, 0f);
+            }
+            catch { }
+        }
+    }
+
+    [HarmonyPatch(typeof(HybridPlayer), "OnZoom")]
+    internal static class FaceLabHybridOnZoomPatch
+    {
+        private static bool Prefix(HybridPlayer __instance)
+        {
+            try
+            {
+                if (FaceLabInputGuard.ShouldBlockMouse())
+                {
+                    if (__instance != null && __instance.Zoom != null)
+                        FaceLabInputFloatHelper.Zero(__instance.Zoom);
+                    return false;
+                }
+                return true;
+            }
+            catch { return true; }
+        }
+    }
+
+    [HarmonyPatch(typeof(InputFloat), "SetValue", new Type[] { typeof(float) })]
+    internal static class FaceLabInputFloatSetPatch
+    {
+        private static void Prefix(InputFloat __instance, ref float value)
+        {
+            try
+            {
+                if (FaceLabInputGuard.ShouldBlockMouse())
+                {
+                    value = 0f;
+                    FaceLabInputFloatHelper.Zero(__instance);
+                }
+            }
+            catch { }
+        }
+    }
+
+    [HarmonyPatch(typeof(InputFloat), "Update")]
+    internal static class FaceLabInputFloatUpdatePatch
+    {
+        private static bool Prefix(InputFloat __instance)
+        {
+            try
+            {
+                if (FaceLabInputGuard.ShouldBlockMouse())
+                {
+                    FaceLabInputFloatHelper.Zero(__instance);
+                    return false;
+                }
+                return true;
+            }
+            catch { return true; }
+        }
+    }
+
+    // 拦截游戏内镜头缩放/滚轮（同时覆盖生活模式、建造模式、捏人界面、相机模式，且不影响 IMGUI 面板自身滚动）
+    [HarmonyPatch(typeof(InputFloat), "get_Value")]
+    internal static class FaceLabInputFloatValuePatch
+    {
+        private static bool Prefix(ref float __result)
+        {
+            try
+            {
+                if (FaceLabInputGuard.ShouldBlockMouse()) { __result = 0f; return false; }
+                return true;
+            }
+            catch { return true; }
+        }
+    }
+
+    [HarmonyPatch(typeof(InputFloat), "get_SmoothValue")]
+    internal static class FaceLabInputFloatSmoothPatch
+    {
+        private static bool Prefix(ref float __result)
+        {
+            try
+            {
+                if (FaceLabInputGuard.ShouldBlockMouse()) { __result = 0f; return false; }
+                return true;
+            }
+            catch { return true; }
+        }
+    }
+
+    // 兜底拦截 Unity 旧版滚轮接口（兼容第三方自由镜头插件，如 TABCamera）
+    [HarmonyPatch(typeof(Input), "get_mouseScrollDelta")]
+    internal static class FaceLabMouseScrollDeltaPatch
+    {
+        private static bool Prefix(ref Vector2 __result)
+        {
+            try
+            {
+                if (FaceLabInputGuard.ShouldBlockMouse()) { __result = Vector2.zero; return false; }
+                return true;
+            }
+            catch { return true; }
+        }
+    }
+
+    [HarmonyPatch(typeof(Input), "GetAxis", new Type[] { typeof(string) })]
+    internal static class FaceLabMouseScrollAxisPatch
+    {
+        private static bool Prefix(string axisName, ref float __result)
+        {
+            try
+            {
+                if (FaceLabInputGuard.ShouldBlockMouse()
+                    && !string.IsNullOrEmpty(axisName)
+                    && axisName.IndexOf("Scroll", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    __result = 0f;
+                    return false;
+                }
+                return true;
+            }
+            catch { return true; }
+        }
+    }
+
     [HarmonyPatch(typeof(Input), "GetMouseButtonDown", new Type[] { typeof(int) })]
     internal static class FaceLabMouseDownPatch
     {

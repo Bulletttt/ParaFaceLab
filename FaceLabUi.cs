@@ -401,7 +401,7 @@ namespace ParaFaceLab
             float dot = Mathf.Round(10f * sc);
             GUI.DrawTexture(new Rect(14f, (hdrH - dot) * 0.5f, dot, dot), _tThumb);
             float titleX = 14f + dot + 8f;
-            GUI.Label(new Rect(titleX, 0f, Mathf.Max(80f, xTheme - titleX - 6f), hdrH), "ParaFaceLab  v1.4.0", _sTitle);
+            GUI.Label(new Rect(titleX, 0f, Mathf.Max(80f, xTheme - titleX - 6f), hdrH), "ParaFaceLab  v1.4.1", _sTitle);
 
             // 皮肤切换
             string themeShort = T("th_" + _themeIdx + "_short");
